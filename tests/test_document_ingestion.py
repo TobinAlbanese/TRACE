@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from collections.abc import AsyncGenerator, Generator
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -20,7 +22,15 @@ from app.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import Document, DocumentText, ProcessingLog
+from app.models import Document, DocumentText, ProcessingLog, Tag
+from app.services.archive_service import (
+    archive_status,
+    build_archive_path,
+    calculate_file_sha256,
+    calculate_sha256,
+    preserve_original_file,
+    safe_filename_from_upload,
+)
 
 
 @pytest.fixture
@@ -119,6 +129,25 @@ def test_upload_txt_file_successfully(ingestion_client) -> None:
     assert archive_path.is_relative_to(Path(settings.archive_root) / "raw")
 
 
+def test_archive_service_path_safety_and_sha_verification(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    content = b"archive verification bytes"
+    safe_filename = safe_filename_from_upload("../../Bad Report!.txt")
+    archive_path = build_archive_path(
+        archive_root_path=archive_root,
+        collection_date=datetime(2026, 7, 9, tzinfo=UTC),
+        document_id=UUID("11111111-1111-4111-8111-111111111111"),
+        content_hash=calculate_sha256(content),
+        safe_filename=safe_filename,
+    )
+
+    preserve_original_file(archive_path, content, archive_root)
+
+    assert safe_filename == "Bad_Report_.txt"
+    assert archive_path.exists()
+    assert calculate_file_sha256(archive_path) == hashlib.sha256(content).hexdigest()
+
+
 def test_upload_markdown_file_successfully(ingestion_client) -> None:
     client, _ = ingestion_client
 
@@ -212,21 +241,33 @@ def test_ingestion_persists_rows_and_processing_logs(ingestion_client) -> None:
                     ProcessingLog.document_id == document_id
                 )
             )
+            tag_count = await session.scalar(select(func.count()).select_from(Tag))
             return (
                 document_count or 0,
                 text_count or 0,
                 log_count or 0,
                 set(log_rows.scalars().all()),
+                tag_count or 0,
             )
         raise AssertionError("database override did not yield a session")
 
-    document_count, text_count, log_count, step_names = asyncio.run(inspect_database())
+    document_count, text_count, log_count, step_names, tag_count = asyncio.run(
+        inspect_database()
+    )
     assert document_count == 1
     assert text_count == 1
-    assert log_count >= 5
-    assert {"upload", "hash", "duplicate_check", "archive", "text_extraction"}.issubset(
-        step_names
-    )
+    assert tag_count == 0
+    assert log_count >= 9
+    assert {
+        "upload",
+        "file_validation",
+        "hash",
+        "duplicate_check",
+        "archive",
+        "text_extraction",
+        "document_completed",
+        "archive_manifest",
+    }.issubset(step_names)
 
 
 def test_document_retrieval_endpoints(ingestion_client) -> None:
@@ -242,5 +283,190 @@ def test_document_retrieval_endpoints(ingestion_client) -> None:
     assert any(doc["id"] == document_id for doc in list_response.json())
     assert detail_response.status_code == 200
     assert detail_response.json()["id"] == document_id
+    assert "full_text" not in detail_response.json()
     assert text_response.status_code == 200
     assert text_response.json()["full_text"] == "Retrieve this text."
+
+
+def test_upload_creates_manifest_and_normalized_tags(ingestion_client) -> None:
+    client, settings = ingestion_client
+    content = b"Tagged public report."
+
+    response = upload(
+        client,
+        "tagged.txt",
+        content,
+        "text/plain",
+        source_name="NATO CCDCOE",
+        reliability_score="4",
+        tags="Russia,Ukraine,cyber, Russia",
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["tags"] == ["russia", "ukraine", "cyber"]
+
+    manifest_files = list((Path(settings.archive_root) / "metadata").glob("**/*.json"))
+    assert len(manifest_files) == 1
+    manifest = json.loads(manifest_files[0].read_text())
+    assert manifest["document_id"] == payload["document_id"]
+    assert manifest["source_name"] == "NATO CCDCOE"
+    assert manifest["content_hash_sha256"] == hashlib.sha256(content).hexdigest()
+    assert manifest["archive_path"] == payload["archive_path"]
+
+    source_response = client.get(f"/sources/{payload['created_source_id']}")
+    assert source_response.status_code == 200
+    assert source_response.json()["reliability_score"] == 4
+
+
+def test_document_detail_returns_source_tags_and_archive_summary(
+    ingestion_client,
+) -> None:
+    client, _ = ingestion_client
+    response = upload(
+        client,
+        "detail.txt",
+        b"Detail response text.",
+        "text/plain",
+        tags="archive, provenance",
+    )
+    document_id = response.json()["document_id"]
+
+    detail_response = client.get(f"/documents/{document_id}")
+
+    assert detail_response.status_code == 200
+    payload = detail_response.json()
+    assert payload["source"]["name"] == "Manual Upload"
+    assert [tag["name"] for tag in payload["tags"]] == ["archive", "provenance"]
+    assert payload["archive_status"]["archive_exists"] is True
+    assert payload["archive_status"]["hash_matches"] is True
+    assert payload["text_length"] == len("Detail response text.")
+
+
+def test_archive_status_endpoint_detects_file_tampering(ingestion_client) -> None:
+    client, _ = ingestion_client
+    response = upload(client, "status.txt", b"Original bytes.", "text/plain")
+    document_id = response.json()["document_id"]
+    archive_path = Path(response.json()["archive_path"])
+
+    status_response = client.get(f"/documents/{document_id}/archive-status")
+    assert status_response.status_code == 200
+    assert status_response.json()["hash_matches"] is True
+
+    archive_path.write_bytes(b"Changed bytes.")
+    changed_response = client.get(f"/documents/{document_id}/archive-status")
+    assert changed_response.status_code == 200
+    assert changed_response.json()["archive_exists"] is True
+    assert changed_response.json()["hash_matches"] is False
+
+
+def test_duplicate_upload_logs_duplicate_without_new_archive(ingestion_client) -> None:
+    client, _ = ingestion_client
+    content = b"Duplicate log coverage."
+    first_response = upload(client, "dup-log.txt", content, "text/plain")
+    second_response = upload(client, "dup-log.txt", content, "text/plain")
+    document_id = UUID(first_response.json()["document_id"])
+
+    assert second_response.json()["duplicate"] is True
+
+    async def duplicate_steps() -> set[str]:
+        async for session in app.dependency_overrides[get_db]():
+            result = await session.execute(
+                select(ProcessingLog.step_name).where(
+                    ProcessingLog.document_id == document_id
+                )
+            )
+            return set(result.scalars().all())
+        raise AssertionError("database override did not yield a session")
+
+    assert "duplicate_detected" in asyncio.run(duplicate_steps())
+
+
+def test_document_metadata_update_replaces_tags_and_protects_fields(
+    ingestion_client,
+) -> None:
+    client, settings = ingestion_client
+    response = upload(
+        client,
+        "update.txt",
+        b"Protected provenance fields.",
+        "text/plain",
+        tags="old",
+    )
+    payload = response.json()
+    document_id = payload["document_id"]
+    original_hash = payload["content_hash_sha256"]
+    original_archive_path = payload["archive_path"]
+
+    protected_response = client.patch(
+        f"/documents/{document_id}",
+        json={"content_hash_sha256": "b" * 64},
+    )
+    assert protected_response.status_code == 422
+
+    update_response = client.patch(
+        f"/documents/{document_id}",
+        json={
+            "title": "Updated Public Report",
+            "country": "Ukraine",
+            "tags": ["new, archive", "new"],
+        },
+    )
+
+    assert update_response.status_code == 200
+    updated = update_response.json()
+    assert updated["title"] == "Updated Public Report"
+    assert updated["country"] == "Ukraine"
+    assert updated["content_hash_sha256"] == original_hash
+    assert updated["archive_path"] == original_archive_path
+    assert [tag["name"] for tag in updated["tags"]] == ["archive", "new"]
+
+    manifest_file = next((Path(settings.archive_root) / "metadata").glob("**/*.json"))
+    manifest = json.loads(manifest_file.read_text())
+    assert manifest["title"] == "Updated Public Report"
+
+
+def test_source_reliability_score_create_and_update(ingestion_client) -> None:
+    client, _ = ingestion_client
+
+    create_response = client.post(
+        "/sources",
+        json={
+            "name": "Example Source",
+            "source_type": "publication",
+            "homepage_url": "https://example.org",
+            "reliability_score": 3,
+        },
+    )
+    assert create_response.status_code == 200
+    source_id = create_response.json()["id"]
+    assert create_response.json()["reliability_score"] == 3
+
+    update_response = client.patch(
+        f"/sources/{source_id}",
+        json={"reliability_score": 4, "notes": "Analyst-controlled score."},
+    )
+    assert update_response.status_code == 200
+    assert update_response.json()["reliability_score"] == 4
+
+    list_response = client.get("/sources")
+    assert list_response.status_code == 200
+    assert any(source["id"] == source_id for source in list_response.json())
+
+
+def test_archive_status_service_reports_missing_file(ingestion_client) -> None:
+    client, settings = ingestion_client
+    response = upload(client, "missing.txt", b"Missing later.", "text/plain")
+    archive_path = Path(response.json()["archive_path"])
+    archive_path.unlink()
+    document_id = UUID(response.json()["document_id"])
+
+    async def inspect_status():
+        async for session in app.dependency_overrides[get_db]():
+            document = await session.get(Document, document_id)
+            return archive_status(document, settings)
+        raise AssertionError("database override did not yield a session")
+
+    status = asyncio.run(inspect_status())
+    assert status.archive_exists is False
+    assert status.current_sha256 is None

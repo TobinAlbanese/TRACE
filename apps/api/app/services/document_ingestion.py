@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -15,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import Document, DocumentText, ProcessingLog, Source
+from app.models import Document, DocumentTag, DocumentText, ProcessingLog, Source
 from app.models.enums import (
     DocumentType,
     ExtractionMethod,
@@ -23,6 +21,15 @@ from app.models.enums import (
     ProcessingStatus,
     SourceType,
 )
+from app.services.archive_service import (
+    archive_root,
+    build_archive_path,
+    calculate_sha256,
+    generate_manifest,
+    preserve_original_file,
+    safe_filename_from_upload,
+)
+from app.services.tag_service import attach_tags_to_document
 from app.services.text_extraction import TextExtractionError, extract_text
 
 ALLOWED_EXTENSIONS = {"pdf", "txt", "md", "html", "htm"}
@@ -34,7 +41,6 @@ ALLOWED_MIME_TYPES = {
     "htm": {"text/html", "application/xhtml+xml", "application/octet-stream"},
 }
 DEFAULT_SOURCE_NAME = "Manual Upload"
-SAFE_FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9._-]+")
 READ_CHUNK_SIZE = 1024 * 1024
 
 
@@ -60,6 +66,8 @@ class UploadMetadata:
     region: str | None = None
     document_type: DocumentType | None = None
     notes: str | None = None
+    reliability_score: int | None = None
+    tags: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,7 @@ class IngestionResult:
     duplicate_of_document_id: uuid.UUID | None
     extracted_text_length: int
     created_source_id: uuid.UUID | None
+    tags: list[str]
 
 
 async def ingest_document(
@@ -117,6 +126,7 @@ async def ingest_document(
             ProcessingLogStatus.COMPLETED,
             "Duplicate detected; archive write skipped.",
         )
+        await mark_document_duplicate(session, existing_document)
         await session.commit()
         await session.refresh(existing_document)
         return IngestionResult(
@@ -128,6 +138,10 @@ async def ingest_document(
             if existing_document.document_text
             else 0,
             created_source_id=None,
+            tags=[
+                document_tag.tag.name
+                for document_tag in existing_document.document_tags
+            ],
         )
 
     source, created_source = await resolve_source(session, metadata)
@@ -154,10 +168,24 @@ async def ingest_document(
         is_duplicate=False,
         duplicate_of_document_id=None,
     )
+    document.source = source
     session.add(document)
     await session.flush()
 
-    await log_step(session, document.id, "upload", ProcessingLogStatus.COMPLETED)
+    await log_step(
+        session,
+        document.id,
+        "upload",
+        ProcessingLogStatus.STARTED,
+        "Manual upload accepted for ingestion.",
+    )
+    await log_step(
+        session,
+        document.id,
+        "file_validation",
+        ProcessingLogStatus.COMPLETED,
+        "File extension, MIME type, and size validated.",
+    )
     await log_step(
         session,
         document.id,
@@ -174,13 +202,14 @@ async def ingest_document(
     )
 
     archive_path = build_archive_path(
-        archive_root=Path(settings.archive_root),
+        archive_root_path=archive_root(settings),
         collection_date=collection_date,
         document_id=document.id,
         content_hash=content_hash,
         safe_filename=safe_filename,
     )
-    write_archive_file(archive_path, file_bytes)
+    await mark_document_archived(session, document)
+    preserve_original_file(archive_path, file_bytes, archive_root(settings))
     document.archive_path = str(archive_path)
     await log_step(
         session,
@@ -191,16 +220,11 @@ async def ingest_document(
     )
 
     try:
+        await mark_document_extracting(session, document)
         extracted_text = extract_text(file_bytes, extension)
     except TextExtractionError as exc:
-        document.processing_status = ProcessingStatus.FAILED
-        await log_step(
-            session,
-            document.id,
-            "text_extraction",
-            ProcessingLogStatus.FAILED,
-            "Text extraction failed.",
-            error_details=str(exc),
+        await mark_document_failed(
+            session, document, "Text extraction failed.", str(exc)
         )
         await session.commit()
         await session.refresh(document)
@@ -217,7 +241,6 @@ async def ingest_document(
             extraction_method=extraction_method_from_extension(extension),
         )
     )
-    document.processing_status = ProcessingStatus.INDEXED
     await log_step(
         session,
         document.id,
@@ -225,7 +248,19 @@ async def ingest_document(
         ProcessingLogStatus.COMPLETED,
         f"Extracted {text_length} characters.",
     )
+    tags = await attach_tags_to_document(session, document, metadata.tags)
+    await mark_document_completed(session, document)
 
+    await session.flush()
+    await session.refresh(document)
+    generate_manifest(document, settings)
+    await log_step(
+        session,
+        document.id,
+        "archive_manifest",
+        ProcessingLogStatus.COMPLETED,
+        "Archive metadata manifest generated.",
+    )
     await session.commit()
     await session.refresh(document)
     await session.refresh(source)
@@ -236,14 +271,8 @@ async def ingest_document(
         duplicate_of_document_id=None,
         extracted_text_length=text_length,
         created_source_id=created_source.id if created_source else None,
+        tags=[tag.name for tag in tags],
     )
-
-
-def safe_filename_from_upload(filename: str) -> str:
-    """Return a basename-only filename safe for local archive paths."""
-    basename = Path(filename).name.strip().replace(" ", "_")
-    safe = SAFE_FILENAME_PATTERN.sub("_", basename).strip("._")
-    return safe or "uploaded"
 
 
 def get_supported_extension(filename: str) -> str:
@@ -277,11 +306,6 @@ async def read_upload_bytes(upload_file: UploadFile, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-def calculate_sha256(file_bytes: bytes) -> str:
-    """Calculate the SHA-256 hash for archived evidence bytes."""
-    return hashlib.sha256(file_bytes).hexdigest()
-
-
 async def resolve_source(
     session: AsyncSession,
     metadata: UploadMetadata,
@@ -307,7 +331,7 @@ async def resolve_source(
         country=metadata.country,
         region=metadata.region,
         language=metadata.language,
-        reliability_score=None,
+        reliability_score=metadata.reliability_score,
         notes=metadata.notes,
     )
     session.add(source)
@@ -322,33 +346,16 @@ async def find_existing_document(
     """Find the canonical document for a content hash, if it exists."""
     result = await session.execute(
         select(Document)
-        .options(selectinload(Document.document_text), selectinload(Document.source))
+        .options(
+            selectinload(Document.document_text),
+            selectinload(Document.source),
+            selectinload(Document.document_tags).selectinload(DocumentTag.tag),
+        )
         .where(Document.content_hash_sha256 == content_hash)
         .where(Document.is_duplicate.is_(False))
         .limit(1)
     )
     return result.scalar_one_or_none()
-
-
-def build_archive_path(
-    *,
-    archive_root: Path,
-    collection_date: datetime,
-    document_id: uuid.UUID,
-    content_hash: str,
-    safe_filename: str,
-) -> Path:
-    """Build the deterministic local archive path for original evidence."""
-    date_path = collection_date.strftime("%Y/%m/%d")
-    filename = f"{document_id}_{content_hash[:12]}_{safe_filename}"
-    return archive_root / "raw" / date_path / filename
-
-
-def write_archive_file(path: Path, file_bytes: bytes) -> None:
-    """Persist original upload bytes without altering their contents."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("xb") as archive_file:
-        archive_file.write(file_bytes)
 
 
 def document_type_from_extension(extension: str) -> DocumentType:
@@ -369,6 +376,71 @@ def extraction_method_from_extension(extension: str) -> ExtractionMethod:
     if extension in {"html", "htm"}:
         return ExtractionMethod.HTML_EXTRACT
     return ExtractionMethod.TEXT_EXTRACT
+
+
+async def mark_document_archived(session: AsyncSession, document: Document) -> None:
+    """Mark a document as archived using the existing processing enum."""
+    document.processing_status = ProcessingStatus.PROCESSING
+    await log_step(
+        session,
+        document.id,
+        "archive",
+        ProcessingLogStatus.STARTED,
+        "Preserving original file in evidence archive.",
+    )
+
+
+async def mark_document_extracting(session: AsyncSession, document: Document) -> None:
+    """Mark a document as extracting using the existing processing enum."""
+    document.processing_status = ProcessingStatus.PROCESSING
+    await log_step(
+        session,
+        document.id,
+        "text_extraction",
+        ProcessingLogStatus.STARTED,
+        "Basic text extraction started.",
+    )
+
+
+async def mark_document_completed(session: AsyncSession, document: Document) -> None:
+    """Mark a document as completed using the existing indexed enum value."""
+    document.processing_status = ProcessingStatus.INDEXED
+    await log_step(
+        session,
+        document.id,
+        "document_completed",
+        ProcessingLogStatus.COMPLETED,
+        "Manual ingestion completed.",
+    )
+
+
+async def mark_document_failed(
+    session: AsyncSession,
+    document: Document,
+    message: str,
+    error_details: str | None = None,
+) -> None:
+    """Mark a document as failed and write a processing log."""
+    document.processing_status = ProcessingStatus.FAILED
+    await log_step(
+        session,
+        document.id,
+        "text_extraction",
+        ProcessingLogStatus.FAILED,
+        message,
+        error_details=error_details,
+    )
+
+
+async def mark_document_duplicate(session: AsyncSession, document: Document) -> None:
+    """Log duplicate detection without changing the canonical document status."""
+    await log_step(
+        session,
+        document.id,
+        "duplicate_detected",
+        ProcessingLogStatus.COMPLETED,
+        "Duplicate upload mapped to this canonical document.",
+    )
 
 
 async def log_step(

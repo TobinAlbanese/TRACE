@@ -13,10 +13,14 @@ Development proceeds in staged milestones. Each stage builds on the previous one
 | Monorepo structure and documentation | Complete |
 | Docker Compose infrastructure | Complete |
 | Step 1: PostgreSQL data model (SQLAlchemy + Alembic + Pydantic) | Complete |
-| **Step 2: Manual document upload (PDF, HTML, text)** | **Complete** |
+| Step 2: Manual document upload (PDF, HTML, text) | Complete |
 | Evidence archive with file hashing | Complete |
 | Metadata storage (source URL, dates, provenance) | Complete |
-| Step 3: Basic full-text document search (OpenSearch) | Planned |
+| **Stage 3: Evidence archive hardening** | **Complete** |
+| Stage 4: Basic backend API / retrieval refinement | Planned |
+| Stage 5: Frontend dashboard shell | Planned |
+| Stage 6: Basic database search | Planned |
+| Stage 7: Full-text search with OpenSearch | Planned |
 | Analyst notes linked to documents | Planned |
 
 **Out of scope for 0.1:**
@@ -116,14 +120,14 @@ Development proceeds in staged milestones. Each stage builds on the previous one
 Stage 0:  Project skeleton & infrastructure     ✓ Complete
 Stage 1:  Core data model (PostgreSQL)          ✓ Complete
 Stage 2:  Manual ingestion & archive            ✓ Complete
-Stage 3:  Search & analyst notes API            Next
-Stage 4:  Entity extraction & profiles
-Stage 5:  Timelines & relationship graph
-Stage 6:  Maps & geographic views
-Stage 7:  Automated collectors
-Stage 8:  AI briefings
-Stage 9:  Exports & integrations
-Stage 10: Hardening & production
+Stage 3:  Evidence archive hardening            ✓ Complete
+Stage 4:  Basic backend API / retrieval          Next
+Stage 5:  Frontend dashboard
+Stage 6:  Basic database search
+Stage 7:  Full-text search with OpenSearch
+Stage 8:  Entity extraction & profiles
+Stage 9:  Timelines & relationship graph
+Stage 10: Maps, collectors, AI, exports, hardening
 ```
 
 Each stage should produce a working, testable increment. Prefer small PRs over large rewrites.

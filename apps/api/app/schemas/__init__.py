@@ -6,7 +6,10 @@ from app.schemas.analyst_note import (
     AnalystNoteUpdate,
 )
 from app.schemas.document import (
+    ArchiveStatusResponse,
     DocumentCreate,
+    DocumentDetail,
+    DocumentMetadataUpdate,
     DocumentRead,
     DocumentUpdate,
     DocumentUploadResponse,
@@ -28,7 +31,10 @@ __all__ = [
     "AnalystNoteCreate",
     "AnalystNoteRead",
     "AnalystNoteUpdate",
+    "ArchiveStatusResponse",
     "DocumentCreate",
+    "DocumentDetail",
+    "DocumentMetadataUpdate",
     "DocumentRead",
     "DocumentUpdate",
     "DocumentUploadResponse",

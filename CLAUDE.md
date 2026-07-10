@@ -12,7 +12,7 @@ This file provides context for Claude and other AI agents working in this reposi
 
 ## Current State
 
-**Version 0.1 in progress** — Stage 1 core PostgreSQL data model and Stage 2 manual document ingestion are implemented. Frontend upload, OpenSearch indexing, analyst notes API, automated collectors, entity extraction, graph, timeline, and AI briefing features are not implemented yet.
+**Version 0.1 in progress** — Stage 1 core PostgreSQL data model, Stage 2 manual document ingestion, and Stage 3 evidence archive hardening are implemented. Frontend upload, OpenSearch indexing, analyst notes API, automated collectors, entity extraction, graph, timeline, and AI briefing features are not implemented yet.
 
 ### Version 0.1 Goal
 

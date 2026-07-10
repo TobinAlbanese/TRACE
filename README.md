@@ -99,22 +99,50 @@ From the repository root, tests can be run with:
 ./.venv/bin/python -m pytest
 ```
 
+## Evidence Archive
+
+TRACE preserves original uploaded evidence under `data/archive/`. This directory is gitignored and should never be committed.
+
+| Path | Purpose |
+|------|---------|
+| `data/archive/raw/` | Original uploaded files, stored once by collection date |
+| `data/archive/metadata/` | JSON sidecar manifests for local readability and backup |
+| `data/archive/processed/` | Future processed outputs |
+| `data/archive/ocr/` | Future OCR outputs |
+
+Original files are stored by date and hash, not topic folders:
+
+```text
+data/archive/raw/YYYY/MM/DD/<document_id>_<sha256_short>_<safe_original_filename>
+```
+
+Topics, countries, regions, source details, tags, notes, and provenance live in PostgreSQL metadata. Physical folders do not encode meaning.
+
 ## Manual Document Upload API
 
-Stage 2 adds backend-only manual ingestion for PDF, TXT, Markdown, and HTML files. Start the backend, then open FastAPI docs at `http://localhost:8000/docs` and use `POST /documents/upload`.
+Backend-only manual ingestion supports PDF, TXT, Markdown, and HTML files. Start the backend, then open FastAPI docs at `http://localhost:8000/docs` and use `POST /documents/upload`.
 
 Example:
 
 ```bash
 curl -X POST "http://localhost:8000/documents/upload" \
   -F "file=@example.pdf" \
-  -F "title=Example Public Report" \
-  -F "source_name=Manual Upload" \
+  -F "title=Russian Cyber Operations Against Ukraine" \
+  -F "source_name=NATO CCDCOE" \
   -F "document_type=report" \
-  -F "region=Eastern Europe"
+  -F "publication_date=2024-01-01" \
+  -F "region=Eastern Europe" \
+  -F "language=en" \
+  -F "tags=Russia,Ukraine,cyber,energy"
 ```
 
-Uploaded originals are stored under `data/archive/raw/YYYY/MM/DD/` with filenames that include the document ID, a SHA-256 prefix, and a sanitized original filename. The archive remains gitignored.
+Check archive integrity without exposing arbitrary file access:
+
+```bash
+curl "http://localhost:8000/documents/<document_id>/archive-status"
+```
+
+Each successful upload writes database metadata, extracted text, processing logs, tags when supplied, and a JSON manifest under `data/archive/metadata/YYYY/MM/DD/<document_id>.json`. TRACE does not automatically validate legal rights to material; manual uploads should only contain lawful public-source documents.
 
 ## Documentation
 

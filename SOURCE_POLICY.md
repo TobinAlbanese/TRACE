@@ -23,6 +23,8 @@ Only **lawful public information** from approved sources:
 
 Every collected item must be obtainable without authentication, payment, or circumvention of access controls.
 
+Manual uploads are subject to the same rule. TRACE does not automatically validate legal rights, licensing, source terms, or publication status for uploaded files; the analyst is responsible for uploading only lawful public-source material.
+
 ---
 
 ## 2. What Must Never Be Collected
@@ -74,6 +76,10 @@ Original Source (URL)
 
 No analytical output may exist without a traceable evidence chain.
 
+Manual ingestion must preserve source context. At minimum, uploads should record the source, source URL when available, collection date, publication date when known, original filename, archive path, file hash, and extraction method.
+
+Original archive files are evidence records. Do not reorganize them into topical folders, overwrite them, or delete them as part of ordinary workflows. The database stores topics, tags, regions, countries, notes, and source metadata; the archive stores preserved originals.
+
 ---
 
 ## 4. Collection Limits
@@ -102,6 +108,11 @@ No analytical output may exist without a traceable evidence chain.
 - File hash (SHA-256) prevents duplicate archiving
 - URL normalization prevents duplicate web page collection
 - Near-duplicate text detection (future) flags republished content
+
+### Archive Manifests
+- JSON manifests under `data/archive/metadata/` are local readability and backup aids
+- PostgreSQL remains the source of truth for application queries
+- Manifests must not be treated as permission to redistribute archived material
 
 ---
 
