@@ -17,11 +17,12 @@ Development proceeds in staged milestones. Each stage builds on the previous one
 | Evidence archive with file hashing | Complete |
 | Metadata storage (source URL, dates, provenance) | Complete |
 | **Stage 3: Evidence archive hardening** | **Complete** |
-| Stage 4: Basic backend API / retrieval refinement | Planned |
+| Stage 3.5: Automatic metadata and tag suggestions | Complete |
+| Stage 4: Backend API + OpenSearch search/indexing | Complete |
+| Stage 4.5: Backend API / retrieval refinement | Planned |
 | Stage 5: Frontend dashboard shell | Planned |
 | Stage 6: Basic database search | Planned |
-| Stage 7: Full-text search with OpenSearch | Planned |
-| Analyst notes linked to documents | Planned |
+| Analyst notes linked to documents | Complete |
 
 **Out of scope for 0.1:**
 - Automated collectors
@@ -121,10 +122,12 @@ Stage 0:  Project skeleton & infrastructure     ✓ Complete
 Stage 1:  Core data model (PostgreSQL)          ✓ Complete
 Stage 2:  Manual ingestion & archive            ✓ Complete
 Stage 3:  Evidence archive hardening            ✓ Complete
-Stage 4:  Basic backend API / retrieval          Next
+Stage 3.5: Metadata and tag suggestions          ✓ Complete
+Stage 4:  Backend API + OpenSearch search        ✓ Complete
+Stage 4.5: Backend retrieval refinement          Next
 Stage 5:  Frontend dashboard
-Stage 6:  Basic database search
-Stage 7:  Full-text search with OpenSearch
+Stage 6:  Saved searches and richer filters
+Stage 7:  Frontend search experience
 Stage 8:  Entity extraction & profiles
 Stage 9:  Timelines & relationship graph
 Stage 10: Maps, collectors, AI, exports, hardening

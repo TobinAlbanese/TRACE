@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     postgres_user: str = "trace"
     postgres_password: str = "trace_dev_password"
     database_url: str | None = None
+    opensearch_url: str = "http://localhost:9200"
+    opensearch_index_documents: str = "trace_documents"
+    opensearch_enabled: bool = True
 
     @property
     def async_database_url(self) -> str:

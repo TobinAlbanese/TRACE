@@ -311,7 +311,53 @@ The archive status endpoint recalculates file size and SHA-256 from the archived
 
 ## OpenSearch Index (Planned — Step 3)
 
-Index name: `documents` — mapping defined in `database/opensearch/documents-index.json`. Not populated in Step 1.
+Index name: `trace_documents` — mapping defined in `database/opensearch/documents-index.json`.
+
+PostgreSQL remains the source of truth. OpenSearch stores a rebuildable search document:
+
+```json
+{
+  "document_id": "...",
+  "title": "...",
+  "source_id": "...",
+  "source_name": "...",
+  "author": "...",
+  "publisher": "...",
+  "url": "...",
+  "document_type": "report",
+  "publication_date": "2024-01-01",
+  "collection_date": "...",
+  "language": "en",
+  "country": "Ukraine",
+  "region": "Eastern Europe",
+  "tags": ["russia", "ukraine", "cyber", "energy"],
+  "archive_path": "...",
+  "content_hash_sha256": "...",
+  "processing_status": "indexed",
+  "text": "...",
+  "text_length": 12345,
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+The index includes `title`, `source_name`, `author`, `publisher`, `document_type`, dates, language, country, region, tags, hashes, processing status, and full extracted text. Analyst notes are included in the built search text for fallback search and future reindexing, but they remain separate PostgreSQL records.
+
+If OpenSearch fails during upload, the document still stays preserved in PostgreSQL and `data/archive/`; a processing log records the indexing failure. `scripts/reindex_opensearch.py` rebuilds the index from PostgreSQL at any time.
+
+---
+
+## Stage 3.5 Metadata And Tag Suggestions
+
+TRACE suggests metadata and tags using conservative local heuristics only:
+
+- user-provided metadata is preserved and never overwritten
+- blank titles can fall back to first heading or cleaned filename
+- language detection is lightweight and local
+- publication date/year is suggested only when obvious
+- tags come from editable keyword maps in `apps/api/app/services/tag_rules.py`
+
+Suggested tags are descriptive organization aids, not intelligence conclusions. Because the current schema has one `tags` table and one `document_tags` join table, automatic tags are stored as ordinary tags and returned as `generated_tags` in upload responses. They can be edited through document metadata updates.
 
 ---
 

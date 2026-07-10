@@ -79,6 +79,8 @@ class DocumentUploadResponse(ORMSchema):
     source_id: UUID
     created_source_id: UUID | None
     tags: list[str] = Field(default_factory=list)
+    generated_tags: list[str] = Field(default_factory=list)
+    index_warning: str | None = None
 
 
 class ArchiveStatusResponse(ORMSchema):

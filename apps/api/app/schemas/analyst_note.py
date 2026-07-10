@@ -20,6 +20,15 @@ class AnalystNoteCreate(AnalystNoteBase):
     pass
 
 
+class AnalystNoteCreateForDocument(ORMSchema):
+    """Create payload for notes nested under a document route."""
+
+    title: str | None = Field(None, max_length=500)
+    body: str = Field(..., min_length=1)
+    note_type: NoteType
+    confidence: ConfidenceLevel | None = None
+
+
 class AnalystNoteUpdate(ORMSchema):
     title: str | None = Field(None, max_length=500)
     body: str | None = Field(None, min_length=1)

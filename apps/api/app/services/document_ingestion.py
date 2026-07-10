@@ -29,6 +29,12 @@ from app.services.archive_service import (
     preserve_original_file,
     safe_filename_from_upload,
 )
+from app.services.metadata_suggestion import (
+    DocumentMetadataSuggestion,
+    high_confidence_tag_names,
+    suggest_document_metadata,
+)
+from app.services.opensearch_service import OpenSearchUnavailable, index_document
 from app.services.tag_service import attach_tags_to_document
 from app.services.text_extraction import TextExtractionError, extract_text
 
@@ -81,6 +87,9 @@ class IngestionResult:
     extracted_text_length: int
     created_source_id: uuid.UUID | None
     tags: list[str]
+    generated_tags: list[str]
+    metadata_suggestion: DocumentMetadataSuggestion | None = None
+    index_warning: str | None = None
 
 
 async def ingest_document(
@@ -142,6 +151,7 @@ async def ingest_document(
                 document_tag.tag.name
                 for document_tag in existing_document.document_tags
             ],
+            generated_tags=[],
         )
 
     source, created_source = await resolve_source(session, metadata)
@@ -230,6 +240,24 @@ async def ingest_document(
         await session.refresh(document)
         raise IngestionError("Text extraction failed") from exc
 
+    metadata_suggestion = suggest_document_metadata(
+        title=metadata.title,
+        filename=original_filename,
+        extracted_text=extracted_text,
+        existing_metadata={
+            "title": metadata.title,
+            "language": metadata.language,
+            "publication_date": metadata.publication_date,
+            "country": metadata.country,
+            "region": metadata.region,
+            "document_type": metadata.document_type.value
+            if metadata.document_type
+            else None,
+            "source_name": metadata.source_name,
+        },
+    )
+    apply_metadata_suggestions(document, metadata, metadata_suggestion)
+
     text_length = len(extracted_text)
     session.add(
         DocumentText(
@@ -237,7 +265,7 @@ async def ingest_document(
             full_text=extracted_text,
             cleaned_text=extracted_text,
             text_length=text_length,
-            language_detected=metadata.language,
+            language_detected=document.language,
             extraction_method=extraction_method_from_extension(extension),
         )
     )
@@ -248,7 +276,17 @@ async def ingest_document(
         ProcessingLogStatus.COMPLETED,
         f"Extracted {text_length} characters.",
     )
-    tags = await attach_tags_to_document(session, document, metadata.tags)
+    manual_tags = await attach_tags_to_document(session, document, metadata.tags)
+    generated_tag_names = [
+        tag_name
+        for tag_name in high_confidence_tag_names(metadata_suggestion)
+        if tag_name not in {tag.name for tag in manual_tags}
+    ]
+    generated_tags = await attach_tags_to_document(
+        session,
+        document,
+        generated_tag_names,
+    )
     await mark_document_completed(session, document)
 
     await session.flush()
@@ -262,6 +300,7 @@ async def ingest_document(
         "Archive metadata manifest generated.",
     )
     await session.commit()
+    index_warning = await index_document_best_effort(session, document.id, settings)
     await session.refresh(document)
     await session.refresh(source)
     return IngestionResult(
@@ -271,7 +310,10 @@ async def ingest_document(
         duplicate_of_document_id=None,
         extracted_text_length=text_length,
         created_source_id=created_source.id if created_source else None,
-        tags=[tag.name for tag in tags],
+        tags=sorted({tag.name for tag in [*manual_tags, *generated_tags]}),
+        generated_tags=[tag.name for tag in generated_tags],
+        metadata_suggestion=metadata_suggestion,
+        index_warning=index_warning,
     )
 
 
@@ -376,6 +418,80 @@ def extraction_method_from_extension(extension: str) -> ExtractionMethod:
     if extension in {"html", "htm"}:
         return ExtractionMethod.HTML_EXTRACT
     return ExtractionMethod.TEXT_EXTRACT
+
+
+def apply_metadata_suggestions(
+    document: Document,
+    metadata: UploadMetadata,
+    suggestion: DocumentMetadataSuggestion,
+) -> None:
+    """Apply conservative suggestions only where user metadata is blank."""
+    if metadata.title is None and suggestion.title is not None:
+        document.title = suggestion.title.value
+    if metadata.language is None and suggestion.language is not None:
+        document.language = suggestion.language.value
+    if metadata.country is None and suggestion.country is not None:
+        document.country = suggestion.country.value
+    if metadata.region is None and suggestion.region is not None:
+        document.region = suggestion.region.value
+    if metadata.document_type is None and suggestion.document_type is not None:
+        try:
+            document.document_type = DocumentType(suggestion.document_type.value)
+        except ValueError:
+            pass
+    if (
+        metadata.publication_date is None
+        and suggestion.publication_date is not None
+        and len(suggestion.publication_date.value) == 10
+    ):
+        try:
+            document.publication_date = date.fromisoformat(
+                suggestion.publication_date.value
+            )
+        except ValueError:
+            pass
+
+
+async def index_document_best_effort(
+    session: AsyncSession,
+    document_id: uuid.UUID,
+    settings: Settings,
+) -> str | None:
+    """Index into OpenSearch if available; never fail ingestion if it is not."""
+    try:
+        await index_document(document_id, session, settings)
+    except OpenSearchUnavailable as exc:
+        await log_step(
+            session,
+            document_id,
+            "search_index",
+            ProcessingLogStatus.FAILED,
+            "OpenSearch indexing skipped or unavailable.",
+            error_details=str(exc),
+        )
+        await session.commit()
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001
+        await log_step(
+            session,
+            document_id,
+            "search_index",
+            ProcessingLogStatus.FAILED,
+            "OpenSearch indexing failed; document remains preserved in PostgreSQL.",
+            error_details=str(exc),
+        )
+        await session.commit()
+        return str(exc)
+
+    await log_step(
+        session,
+        document_id,
+        "search_index",
+        ProcessingLogStatus.COMPLETED,
+        "Document indexed into OpenSearch.",
+    )
+    await session.commit()
+    return None
 
 
 async def mark_document_archived(session: AsyncSession, document: Document) -> None:

@@ -31,6 +31,9 @@ from app.services.archive_service import (
     preserve_original_file,
     safe_filename_from_upload,
 )
+from app.services.metadata_suggestion import suggest_document_metadata, suggest_tags
+from app.services.opensearch_service import DOCUMENT_INDEX_BODY
+from app.services.search_document_builder import build_search_document
 
 
 @pytest.fixture
@@ -45,6 +48,7 @@ def ingestion_client(
         archive_root=str(archive_root),
         max_upload_size_mb=1,
         app_debug=False,
+        opensearch_enabled=False,
     )
     engine = create_async_engine(settings.database_url)
     sessionmaker = async_sessionmaker(
@@ -122,6 +126,7 @@ def test_upload_txt_file_successfully(ingestion_client) -> None:
     assert payload["duplicate"] is False
     assert payload["processing_status"] == "indexed"
     assert payload["extracted_text_length"] == len(content.decode())
+    assert payload["index_warning"] == "OpenSearch is disabled"
 
     archive_path = Path(payload["archive_path"])
     assert archive_path.exists()
@@ -290,7 +295,7 @@ def test_document_retrieval_endpoints(ingestion_client) -> None:
 
 def test_upload_creates_manifest_and_normalized_tags(ingestion_client) -> None:
     client, settings = ingestion_client
-    content = b"Tagged public report."
+    content = b"Russian cyber activity targeted Ukrainian energy infrastructure."
 
     response = upload(
         client,
@@ -304,7 +309,8 @@ def test_upload_creates_manifest_and_normalized_tags(ingestion_client) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["tags"] == ["russia", "ukraine", "cyber"]
+    assert payload["tags"] == ["cyber", "energy", "russia", "ukraine"]
+    assert payload["generated_tags"] == ["energy"]
 
     manifest_files = list((Path(settings.archive_root) / "metadata").glob("**/*.json"))
     assert len(manifest_files) == 1
@@ -470,3 +476,201 @@ def test_archive_status_service_reports_missing_file(ingestion_client) -> None:
     status = asyncio.run(inspect_status())
     assert status.archive_exists is False
     assert status.current_sha256 is None
+
+
+def test_metadata_suggestion_title_fallback_and_user_title_priority() -> None:
+    fallback = suggest_document_metadata(
+        title=None,
+        filename="russian_cyber_operations_ukraine.pdf",
+        extracted_text=None,
+        existing_metadata={},
+    )
+    preserved = suggest_document_metadata(
+        title="Analyst Supplied Title",
+        filename="report_final_v3.pdf",
+        extracted_text="# Better Looking Heading\nBody",
+        existing_metadata={"title": "Analyst Supplied Title"},
+    )
+
+    assert fallback.title is not None
+    assert fallback.title.value == "Russian Cyber Operations Ukraine"
+    assert preserved.title is not None
+    assert preserved.title.value == "Analyst Supplied Title"
+
+
+def test_tag_suggestion_detects_obvious_filename_title_and_text_terms() -> None:
+    suggestions = suggest_tags(
+        title="Russian Cyber Operations Against Ukraine",
+        filename="nato_energy_report.pdf",
+        extracted_text=(
+            "Russian-linked cyber activity targeted Ukrainian energy infrastructure. "
+            "Malware and phishing were observed near the power grid."
+        ),
+    )
+    suggested = {suggestion.name: suggestion for suggestion in suggestions}
+
+    assert suggested["russia"].confidence == "high"
+    assert suggested["ukraine"].confidence == "high"
+    assert suggested["cyber"].confidence == "high"
+    assert suggested["energy"].confidence == "high"
+    assert suggested["nato"].confidence == "high"
+
+
+def test_suggest_metadata_endpoint_can_persist_tags(ingestion_client) -> None:
+    client, _ = ingestion_client
+    response = upload(
+        client,
+        "russian_cyber_ukraine.txt",
+        b"Russian cyber activity targeted Ukrainian energy infrastructure.",
+        "text/plain",
+        title="Cyber Activity",
+        tags="manual",
+    )
+    document_id = response.json()["document_id"]
+
+    suggestion_response = client.post(
+        f"/documents/{document_id}/suggest-metadata?persist=true"
+    )
+    detail_response = client.get(f"/documents/{document_id}")
+
+    assert suggestion_response.status_code == 200
+    payload = suggestion_response.json()
+    assert payload["persisted_tags"]
+    detail_tags = {tag["name"] for tag in detail_response.json()["tags"]}
+    assert {"manual", "russia", "ukraine", "cyber", "energy"}.issubset(detail_tags)
+
+
+def test_build_search_document_returns_normalized_object(ingestion_client) -> None:
+    client, _ = ingestion_client
+    response = upload(
+        client,
+        "search-doc.txt",
+        b"Russian cyber activity targeted energy infrastructure.",
+        "text/plain",
+        title="Searchable Report",
+        source_name="NATO CCDCOE",
+        tags="Russia, cyber",
+    )
+    document_id = UUID(response.json()["document_id"])
+
+    async def inspect_search_document():
+        async for session in app.dependency_overrides[get_db]():
+            return await build_search_document(document_id, session)
+        raise AssertionError("database override did not yield a session")
+
+    search_document = asyncio.run(inspect_search_document())
+    assert search_document is not None
+    assert search_document["document_id"] == str(document_id)
+    assert search_document["title"] == "Searchable Report"
+    assert search_document["source_name"] == "NATO CCDCOE"
+    assert "cyber" in search_document["tags"]
+    assert "energy infrastructure" in search_document["text"]
+
+
+def test_opensearch_index_mapping_contains_required_fields() -> None:
+    properties = DOCUMENT_INDEX_BODY["mappings"]["properties"]
+    for field_name in {
+        "document_id",
+        "title",
+        "source_name",
+        "document_type",
+        "publication_date",
+        "collection_date",
+        "language",
+        "country",
+        "region",
+        "tags",
+        "content_hash_sha256",
+        "processing_status",
+        "text",
+    }:
+        assert field_name in properties
+
+
+def test_search_endpoint_uses_postgres_fallback_with_filters_and_snippets(
+    ingestion_client,
+) -> None:
+    client, _ = ingestion_client
+    upload(
+        client,
+        "russia-energy.txt",
+        b"Russian-linked cyber activity targeted Ukrainian energy infrastructure.",
+        "text/plain",
+        title="Russian Cyber Operations Against Ukraine",
+        source_name="NATO CCDCOE",
+        document_type="report",
+        region="Eastern Europe",
+        language="en",
+        tags="cyber,energy",
+    )
+    upload(
+        client,
+        "unrelated.txt",
+        b"Agricultural production note.",
+        "text/plain",
+        title="Agriculture Note",
+        region="Western Europe",
+        language="en",
+        tags="agriculture",
+    )
+
+    response = client.get(
+        "/search",
+        params={
+            "q": "Russian cyber Ukraine",
+            "tags": "cyber,energy",
+            "region": "Eastern Europe",
+            "language": "en",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["backend"] == "postgres"
+    assert payload["total"] == 1
+    result = payload["results"][0]
+    assert result["title"] == "Russian Cyber Operations Against Ukraine"
+    assert result["source_name"] == "NATO CCDCOE"
+    assert "cyber" in result["tags"]
+    assert "Russian-linked cyber activity" in result["snippet"]
+    assert result["score"] > 0
+
+
+def test_analyst_note_endpoints_and_fallback_note_search(ingestion_client) -> None:
+    client, _ = ingestion_client
+    response = upload(
+        client,
+        "note-search.txt",
+        b"Public document body.",
+        "text/plain",
+        title="Document With Note",
+    )
+    document_id = response.json()["document_id"]
+
+    create_response = client.post(
+        f"/documents/{document_id}/notes",
+        json={
+            "title": "Analyst observation",
+            "body": "Mentions Ukrainian energy infrastructure.",
+            "note_type": "observation",
+            "confidence": "possible",
+        },
+    )
+    assert create_response.status_code == 200
+    note_id = create_response.json()["id"]
+
+    list_response = client.get(f"/documents/{document_id}/notes")
+    search_response = client.get("/search", params={"q": "Ukrainian energy"})
+    patch_response = client.patch(
+        f"/notes/{note_id}",
+        json={"confidence": "probable"},
+    )
+    delete_response = client.delete(f"/notes/{note_id}")
+
+    assert list_response.status_code == 200
+    assert len(list_response.json()) == 1
+    assert search_response.status_code == 200
+    assert search_response.json()["total"] == 1
+    assert patch_response.status_code == 200
+    assert patch_response.json()["confidence"] == "probable"
+    assert delete_response.status_code == 200

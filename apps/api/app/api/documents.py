@@ -22,6 +22,10 @@ from app.schemas import (
     DocumentRead,
     DocumentTextRead,
     DocumentUploadResponse,
+    MetadataSuggestionItem,
+    MetadataSuggestionRead,
+    MetadataSuggestionResponse,
+    TagSuggestionRead,
 )
 from app.services.archive_service import archive_status, generate_manifest
 from app.services.document_ingestion import (
@@ -31,6 +35,8 @@ from app.services.document_ingestion import (
     log_step,
 )
 from app.models.enums import ProcessingLogStatus
+from app.services.metadata_suggestion import suggest_document_metadata
+from app.services.opensearch_service import OpenSearchUnavailable, index_document
 from app.services.tag_service import attach_tags_to_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -101,6 +107,8 @@ async def upload_document(
         source_id=result.source.id,
         created_source_id=result.created_source_id,
         tags=result.tags,
+        generated_tags=result.generated_tags,
+        index_warning=result.index_warning,
     )
 
 
@@ -131,6 +139,90 @@ async def get_document_archive_status(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     return ArchiveStatusResponse.model_validate(archive_status(document, settings))
+
+
+@router.post(
+    "/{document_id}/suggest-metadata", response_model=MetadataSuggestionResponse
+)
+async def suggest_metadata(
+    document_id: uuid.UUID,
+    persist: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MetadataSuggestionResponse:
+    """Suggest descriptive metadata and tags without making analytical claims."""
+    document = await get_document_with_details(session, document_id)
+    suggestion = suggest_document_metadata(
+        title=document.title,
+        filename=document.original_filename or document.title,
+        extracted_text=document.document_text.full_text
+        if document.document_text
+        else None,
+        existing_metadata={
+            "title": document.title,
+            "language": document.language,
+            "publication_date": document.publication_date,
+            "country": document.country,
+            "region": document.region,
+            "document_type": document.document_type.value,
+            "source_name": document.source.name if document.source else None,
+        },
+    )
+    persisted_tags: list[str] = []
+    if persist:
+        tags = await attach_tags_to_document(
+            session,
+            document,
+            [tag.name for tag in suggestion.tags],
+        )
+        persisted_tags = sorted(tag.name for tag in tags)
+        await log_step(
+            session,
+            document.id,
+            "metadata_suggestion",
+            ProcessingLogStatus.COMPLETED,
+            "Suggested descriptive tags persisted.",
+        )
+        await session.commit()
+        document = await get_document_with_details(session, document_id)
+        generate_manifest(document, settings)
+
+    return MetadataSuggestionResponse(
+        document_id=document_id,
+        suggestions=metadata_suggestion_to_schema(suggestion),
+        persisted_tags=persisted_tags,
+    )
+
+
+@router.post("/{document_id}/index")
+async def index_single_document(
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    """Index a single document into OpenSearch."""
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    try:
+        indexed = await index_document(document_id, session, settings)
+    except OpenSearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail="OpenSearch indexing failed"
+        ) from exc
+    if not indexed:
+        raise HTTPException(status_code=404, detail="Document not found")
+    await log_step(
+        session,
+        document_id,
+        "search_index",
+        ProcessingLogStatus.COMPLETED,
+        "Document indexed into OpenSearch by API request.",
+    )
+    await session.commit()
+    return {"status": "indexed", "document_id": str(document_id)}
 
 
 @router.get("/{document_id}", response_model=DocumentDetail)
@@ -195,6 +287,10 @@ async def update_document_metadata(
         "Archive metadata manifest regenerated after metadata update.",
     )
     await session.commit()
+    try:
+        await index_document(document_id, session, settings)
+    except Exception:  # noqa: BLE001
+        pass
     document = await get_document_with_details(session, document_id)
     return build_document_detail(document, settings)
 
@@ -269,4 +365,33 @@ def build_document_detail(document: Document, settings: Settings) -> DocumentDet
         text_length=document.document_text.text_length
         if document.document_text
         else None,
+    )
+
+
+def metadata_suggestion_to_schema(suggestion) -> MetadataSuggestionRead:
+    """Convert service suggestion dataclass to response schema."""
+    return MetadataSuggestionRead(
+        title=_suggestion_item(suggestion.title),
+        language=_suggestion_item(suggestion.language),
+        publication_date=_suggestion_item(suggestion.publication_date),
+        source_name=_suggestion_item(suggestion.source_name),
+        country=_suggestion_item(suggestion.country),
+        region=_suggestion_item(suggestion.region),
+        document_type=_suggestion_item(suggestion.document_type),
+        tags=[
+            TagSuggestionRead(
+                name=tag.name, confidence=tag.confidence, reason=tag.reason
+            )
+            for tag in suggestion.tags
+        ],
+    )
+
+
+def _suggestion_item(item) -> MetadataSuggestionItem | None:
+    if item is None:
+        return None
+    return MetadataSuggestionItem(
+        value=item.value,
+        confidence=item.confidence,
+        reason=item.reason,
     )

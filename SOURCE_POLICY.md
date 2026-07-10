@@ -80,6 +80,8 @@ Manual ingestion must preserve source context. At minimum, uploads should record
 
 Original archive files are evidence records. Do not reorganize them into topical folders, overwrite them, or delete them as part of ordinary workflows. The database stores topics, tags, regions, countries, notes, and source metadata; the archive stores preserved originals.
 
+Automatic metadata and tag suggestions are descriptive aids only. They must not be treated as verified facts, entity extraction, relationship findings, or intelligence conclusions without analyst review.
+
 ---
 
 ## 4. Collection Limits

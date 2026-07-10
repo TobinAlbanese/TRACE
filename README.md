@@ -81,6 +81,10 @@ cp .env.example .env
 # Start infrastructure services
 docker compose up -d
 
+# Or start just OpenSearch for search testing
+docker compose up -d opensearch
+curl http://localhost:9200
+
 # Backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r apps/api/requirements.txt
@@ -143,6 +147,26 @@ curl "http://localhost:8000/documents/<document_id>/archive-status"
 ```
 
 Each successful upload writes database metadata, extracted text, processing logs, tags when supplied, and a JSON manifest under `data/archive/metadata/YYYY/MM/DD/<document_id>.json`. TRACE does not automatically validate legal rights to material; manual uploads should only contain lawful public-source documents.
+
+Uploads also run conservative metadata and tag suggestions. User-provided metadata wins; TRACE only fills blanks and suggests descriptive tags from editable keyword rules. These suggestions are not intelligence conclusions.
+
+## Search
+
+PostgreSQL is the source of truth. OpenSearch is a rebuildable index used for fast search and highlighting. If OpenSearch is disabled or unavailable, TRACE falls back to PostgreSQL search so uploads and retrieval still work.
+
+Example search:
+
+```bash
+curl "http://localhost:8000/search?q=Russia%20cyber%20Ukraine&tags=cyber,energy&region=Eastern%20Europe"
+```
+
+Rebuild OpenSearch from PostgreSQL:
+
+```bash
+./.venv/bin/python scripts/reindex_opensearch.py
+```
+
+Search results include title, source, dates, document type, country/region/language, tags, score, matched fields, processing status, and a snippet from OpenSearch highlighting or the PostgreSQL fallback snippet generator.
 
 ## Documentation
 

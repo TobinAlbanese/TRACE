@@ -1,15 +1,10 @@
 {
-  "index": "documents",
+  "index": "trace_documents",
   "body": {
     "settings": {
-      "number_of_shards": 1,
-      "number_of_replicas": 0,
-      "analysis": {
-        "analyzer": {
-          "default": {
-            "type": "standard"
-          }
-        }
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 0
       }
     },
     "mappings": {
@@ -17,18 +12,34 @@
         "document_id": { "type": "keyword" },
         "title": {
           "type": "text",
-          "analyzer": "standard",
           "fields": {
             "keyword": { "type": "keyword" }
           }
         },
-        "content": { "type": "text", "analyzer": "standard" },
-        "source_url": { "type": "keyword" },
-        "publication_date": { "type": "date", "format": "yyyy-MM-dd||epoch_millis" },
-        "collection_date": { "type": "date" },
-        "language": { "type": "keyword" },
         "source_id": { "type": "keyword" },
-        "tags": { "type": "keyword" }
+        "source_name": {
+          "type": "text",
+          "fields": {
+            "keyword": { "type": "keyword" }
+          }
+        },
+        "author": { "type": "text" },
+        "publisher": { "type": "text" },
+        "url": { "type": "keyword" },
+        "document_type": { "type": "keyword" },
+        "publication_date": { "type": "date", "ignore_malformed": true },
+        "collection_date": { "type": "date", "ignore_malformed": true },
+        "language": { "type": "keyword" },
+        "country": { "type": "keyword" },
+        "region": { "type": "keyword" },
+        "tags": { "type": "keyword" },
+        "archive_path": { "type": "keyword" },
+        "content_hash_sha256": { "type": "keyword" },
+        "processing_status": { "type": "keyword" },
+        "text": { "type": "text" },
+        "text_length": { "type": "integer" },
+        "created_at": { "type": "date", "ignore_malformed": true },
+        "updated_at": { "type": "date", "ignore_malformed": true }
       }
     }
   }
