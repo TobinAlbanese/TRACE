@@ -1,0 +1,35 @@
+{
+  "index": "documents",
+  "body": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "analysis": {
+        "analyzer": {
+          "default": {
+            "type": "standard"
+          }
+        }
+      }
+    },
+    "mappings": {
+      "properties": {
+        "document_id": { "type": "keyword" },
+        "title": {
+          "type": "text",
+          "analyzer": "standard",
+          "fields": {
+            "keyword": { "type": "keyword" }
+          }
+        },
+        "content": { "type": "text", "analyzer": "standard" },
+        "source_url": { "type": "keyword" },
+        "publication_date": { "type": "date", "format": "yyyy-MM-dd||epoch_millis" },
+        "collection_date": { "type": "date" },
+        "language": { "type": "keyword" },
+        "source_id": { "type": "keyword" },
+        "tags": { "type": "keyword" }
+      }
+    }
+  }
+}

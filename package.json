@@ -1,0 +1,19 @@
+{
+  "name": "intel-research-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first public-source intelligence research platform",
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=@intel/web",
+    "build:web": "npm run build --workspace=@intel/web",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
