@@ -5,7 +5,12 @@ from app.schemas.analyst_note import (
     AnalystNoteRead,
     AnalystNoteUpdate,
 )
-from app.schemas.document import DocumentCreate, DocumentRead, DocumentUpdate
+from app.schemas.document import (
+    DocumentCreate,
+    DocumentRead,
+    DocumentUpdate,
+    DocumentUploadResponse,
+)
 from app.schemas.document_text import (
     DocumentTextCreate,
     DocumentTextRead,
@@ -26,6 +31,7 @@ __all__ = [
     "DocumentCreate",
     "DocumentRead",
     "DocumentUpdate",
+    "DocumentUploadResponse",
     "DocumentTextCreate",
     "DocumentTextRead",
     "DocumentTextUpdate",

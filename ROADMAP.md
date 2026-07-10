@@ -12,10 +12,10 @@ Development proceeds in staged milestones. Each stage builds on the previous one
 |---------|--------|
 | Monorepo structure and documentation | Complete |
 | Docker Compose infrastructure | Complete |
-| **Step 1: PostgreSQL data model (SQLAlchemy + Alembic + Pydantic)** | **Complete** |
-| Step 2: Manual document upload (PDF, HTML, text) | Planned |
-| Evidence archive with file hashing | Planned |
-| Metadata storage (source URL, dates, provenance) | Planned |
+| Step 1: PostgreSQL data model (SQLAlchemy + Alembic + Pydantic) | Complete |
+| **Step 2: Manual document upload (PDF, HTML, text)** | **Complete** |
+| Evidence archive with file hashing | Complete |
+| Metadata storage (source URL, dates, provenance) | Complete |
 | Step 3: Basic full-text document search (OpenSearch) | Planned |
 | Analyst notes linked to documents | Planned |
 
@@ -114,9 +114,9 @@ Development proceeds in staged milestones. Each stage builds on the previous one
 
 ```
 Stage 0:  Project skeleton & infrastructure     ✓ Complete
-Stage 1:  Core data model (PostgreSQL)          ✓ Complete  ← you are here
-Stage 2:  Manual ingestion & archive
-Stage 3:  Search & analyst notes API
+Stage 1:  Core data model (PostgreSQL)          ✓ Complete
+Stage 2:  Manual ingestion & archive            ✓ Complete
+Stage 3:  Search & analyst notes API            Next
 Stage 4:  Entity extraction & profiles
 Stage 5:  Timelines & relationship graph
 Stage 6:  Maps & geographic views

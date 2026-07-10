@@ -81,17 +81,40 @@ cp .env.example .env
 # Start infrastructure services
 docker compose up -d
 
-# Backend (when implemented)
-cd apps/api
+# Backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+pip install -r apps/api/requirements.txt
+uvicorn app.main:app --app-dir apps/api --reload
 
 # Frontend (when implemented)
 cd apps/web
 npm install
 npm run dev
 ```
+
+From the repository root, tests can be run with:
+
+```bash
+./.venv/bin/python -m ruff check apps/api/app tests
+./.venv/bin/python -m pytest
+```
+
+## Manual Document Upload API
+
+Stage 2 adds backend-only manual ingestion for PDF, TXT, Markdown, and HTML files. Start the backend, then open FastAPI docs at `http://localhost:8000/docs` and use `POST /documents/upload`.
+
+Example:
+
+```bash
+curl -X POST "http://localhost:8000/documents/upload" \
+  -F "file=@example.pdf" \
+  -F "title=Example Public Report" \
+  -F "source_name=Manual Upload" \
+  -F "document_type=report" \
+  -F "region=Eastern Europe"
+```
+
+Uploaded originals are stored under `data/archive/raw/YYYY/MM/DD/` with filenames that include the document ID, a SHA-256 prefix, and a sanitized original filename. The archive remains gitignored.
 
 ## Documentation
 

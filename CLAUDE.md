@@ -6,13 +6,13 @@ This file provides context for Claude and other AI agents working in this reposi
 
 ## Project
 
-**Intel Research Platform** — a local-first public-source intelligence research platform for academic research, OSINT organization, source archiving, entity extraction, timelines, relationship graphs, search, and AI-assisted briefing drafts.
+**TRACE** — a local-first public-source intelligence research platform for academic research, OSINT organization, source archiving, entity extraction, timelines, relationship graphs, search, and AI-assisted briefing drafts.
 
 ---
 
 ## Current State
 
-**Version 0.1 skeleton** — monorepo structure, documentation, and Docker Compose infrastructure only. No application code implemented yet.
+**Version 0.1 in progress** — Stage 1 core PostgreSQL data model and Stage 2 manual document ingestion are implemented. Frontend upload, OpenSearch indexing, analyst notes API, automated collectors, entity extraction, graph, timeline, and AI briefing features are not implemented yet.
 
 ### Version 0.1 Goal
 

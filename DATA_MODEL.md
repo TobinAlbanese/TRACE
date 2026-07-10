@@ -1,8 +1,8 @@
-# Data Model — Version 0.1 (Step 1)
+# Data Model — Version 0.1
 
 PostgreSQL schema for TRACE. Neo4j, OpenSearch, and Qdrant schemas remain in `database/neo4j/` and `database/opensearch/` as placeholders for later milestones.
 
-**Status:** Implemented in Step 1. SQLAlchemy models live in `apps/api/app/models/`. Alembic migration: `database/migrations/versions/001_initial_step1_schema.py`.
+**Status:** Step 1 schema is implemented. Stage 2 manual ingestion now uses the schema to preserve uploaded originals, metadata, extracted text, and processing logs. SQLAlchemy models live in `apps/api/app/models/`. Alembic migration: `database/migrations/versions/001_initial_step1_schema.py`.
 
 ---
 
@@ -207,6 +207,59 @@ documents ──< documents  (duplicate_of_document_id, self-referential)
 | `note_type` | observation, assessment, gap, hypothesis |
 | `confidence_level` | confirmed, probable, possible, speculative |
 | `processing_log_status` | started, completed, failed |
+
+---
+
+## Stage 2 Manual Ingestion Behavior
+
+Stage 2 uses the existing Step 1 tables without adding new tables.
+
+### Source
+
+Manual uploads must still have a source chain. If `source_id` is provided, the uploaded document is attached to that source. If no `source_id` is provided, ingestion reuses or creates a `sources` row from `source_name`; when no source name is supplied, it uses `Manual Upload`.
+
+### Document
+
+Each new upload creates one canonical `documents` row with:
+
+- `source_id`
+- `title`
+- `url` from the optional `document_url` form field
+- `publication_date`, language, country, and region metadata when supplied
+- `collection_date` set at ingestion time in UTC
+- `archive_path` pointing to the preserved original file
+- `original_filename`, `mime_type`, and `file_size_bytes`
+- `content_hash_sha256` generated from the original upload bytes
+- `extraction_method = manual_upload`
+- `processing_status = indexed` after successful basic text extraction, or `failed` when extraction fails
+
+Stage 2 returns the existing document for duplicate uploads rather than creating another physical archive copy. The `is_duplicate` and `duplicate_of_document_id` fields remain available for future workflows that may need duplicate records, but the Stage 2 API keeps uploads idempotent.
+
+### DocumentText
+
+Successful ingestion creates one `document_texts` row for the document. TXT and Markdown are decoded as text, HTML is parsed for visible text, and PDF text extraction reads embedded text only. OCR is intentionally not included.
+
+### ProcessingLog
+
+Ingestion writes `processing_logs` rows for:
+
+- `upload`
+- `hash`
+- `duplicate_check`
+- `archive`
+- `text_extraction`
+
+Duplicate uploads write processing logs against the existing canonical document and skip archive and text writes.
+
+### Archive Paths And Hashes
+
+Original files are stored by collection date, not by topic, country, tag, or analyst project:
+
+```text
+data/archive/raw/YYYY/MM/DD/<document_id>_<sha256_short>_<safe_original_filename>
+```
+
+The database stores meaning and metadata. The archive stores immutable original evidence. `content_hash_sha256` is the deduplication key and allows the preserved file to be verified later.
 
 ---
 

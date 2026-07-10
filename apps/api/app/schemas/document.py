@@ -60,3 +60,19 @@ class DocumentUpdate(ORMSchema):
 
 class DocumentRead(UUIDSchema, TimestampSchema, DocumentBase):
     id: UUID
+
+
+class DocumentUploadResponse(ORMSchema):
+    """Response returned by the manual document upload endpoint."""
+
+    document_id: UUID
+    title: str
+    original_filename: str | None
+    archive_path: str | None
+    content_hash_sha256: str
+    duplicate: bool
+    duplicate_of_document_id: UUID | None
+    processing_status: ProcessingStatus
+    extracted_text_length: int
+    source_id: UUID
+    created_source_id: UUID | None

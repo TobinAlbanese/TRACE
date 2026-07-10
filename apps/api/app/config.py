@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     secret_key: str = "change-me"
+    archive_root: str = "./data/archive"
+    max_upload_size_mb: int = 100
 
     postgres_host: str = "localhost"
     postgres_port: int = 5432
