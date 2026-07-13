@@ -18,6 +18,7 @@ from pypdf import PdfWriter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.api.search as search_api
 from app.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import get_db
@@ -32,8 +33,9 @@ from app.services.archive_service import (
     safe_filename_from_upload,
 )
 from app.services.metadata_suggestion import suggest_document_metadata, suggest_tags
-from app.services.opensearch_service import DOCUMENT_INDEX_BODY
+from app.services.opensearch_service import DOCUMENT_INDEX_BODY, OpenSearchIndexMissing
 from app.services.search_document_builder import build_search_document
+from app.utils.datetime import utc_now_naive
 
 
 @pytest.fixture
@@ -112,6 +114,12 @@ def make_pdf_bytes() -> bytes:
     return output.getvalue()
 
 
+def test_utc_now_naive_returns_timezone_naive_datetime() -> None:
+    now = utc_now_naive()
+
+    assert now.tzinfo is None
+
+
 def test_upload_txt_file_successfully(ingestion_client) -> None:
     client, settings = ingestion_client
     content = b"Public report text for TRACE ingestion."
@@ -132,6 +140,35 @@ def test_upload_txt_file_successfully(ingestion_client) -> None:
     assert archive_path.exists()
     assert archive_path.read_bytes() == content
     assert archive_path.is_relative_to(Path(settings.archive_root) / "raw")
+
+
+def test_upload_stores_utc_naive_timestamps_for_database_writes(
+    ingestion_client,
+) -> None:
+    client, _ = ingestion_client
+    response = upload(client, "timezone-safe.txt", b"Timestamp check.", "text/plain")
+    document_id = UUID(response.json()["document_id"])
+
+    async def inspect_database() -> tuple[datetime, list[tuple[datetime, datetime]]]:
+        async for session in app.dependency_overrides[get_db]():
+            document = await session.get(Document, document_id)
+            assert document is not None
+            log_rows = await session.execute(
+                select(ProcessingLog).where(ProcessingLog.document_id == document_id)
+            )
+            return document.collection_date, [
+                (log.started_at, log.completed_at)
+                for log in log_rows.scalars().all()
+                if log.started_at is not None and log.completed_at is not None
+            ]
+        raise AssertionError("database override did not yield a session")
+
+    collection_date, log_timestamps = asyncio.run(inspect_database())
+
+    assert collection_date.tzinfo is None
+    assert log_timestamps
+    assert all(start.tzinfo is None for start, _ in log_timestamps)
+    assert all(completed.tzinfo is None for _, completed in log_timestamps)
 
 
 def test_archive_service_path_safety_and_sha_verification(tmp_path: Path) -> None:
@@ -634,6 +671,36 @@ def test_search_endpoint_uses_postgres_fallback_with_filters_and_snippets(
     assert "cyber" in result["tags"]
     assert "Russian-linked cyber activity" in result["snippet"]
     assert result["score"] > 0
+
+
+def test_search_missing_opensearch_index_uses_quiet_postgres_fallback(
+    ingestion_client,
+    monkeypatch,
+) -> None:
+    client, settings = ingestion_client
+    upload(
+        client,
+        "missing-index.txt",
+        b"Russian cyber activity targeted energy infrastructure.",
+        "text/plain",
+        title="Indexed Later",
+        tags="cyber",
+    )
+    settings.opensearch_enabled = True
+
+    async def missing_index_search(**_kwargs):
+        raise OpenSearchIndexMissing("trace_documents index has not been created yet")
+
+    monkeypatch.setattr(search_api, "search_documents", missing_index_search)
+
+    response = client.get("/search", params={"q": "cyber"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["backend"] == "postgres"
+    assert payload["warning"] is None
+    assert payload["total"] == 1
+    assert payload["results"][0]["title"] == "Indexed Later"
 
 
 def test_analyst_note_endpoints_and_fallback_note_search(ingestion_client) -> None:

@@ -10,6 +10,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     String,
@@ -72,7 +73,10 @@ class Document(Base, TimestampMixin):
         nullable=False,
     )
     publication_date: Mapped[date | None] = mapped_column(Date)
-    collection_date: Mapped[datetime] = mapped_column(nullable=False)
+    collection_date: Mapped[datetime] = mapped_column(
+        DateTime(timezone=False),
+        nullable=False,
+    )
     language: Mapped[str | None] = mapped_column(String(10))
     country: Mapped[str | None] = mapped_column(String(100))
     region: Mapped[str | None] = mapped_column(String(100))

@@ -12,6 +12,7 @@ from app.config import Settings, get_settings
 from app.db.session import get_db
 from app.schemas import SearchResponse
 from app.services.opensearch_service import (
+    OpenSearchIndexMissing,
     OpenSearchUnavailable,
     SearchFilters,
     search_documents,
@@ -62,6 +63,15 @@ async def search(
             limit=limit,
             offset=offset,
             settings=settings,
+        )
+    except OpenSearchIndexMissing:
+        payload = await fallback_search_documents(
+            query=q,
+            filters=filters,
+            limit=limit,
+            offset=offset,
+            session=session,
+            warning=None,
         )
     except OpenSearchUnavailable as exc:
         payload = await fallback_search_documents(

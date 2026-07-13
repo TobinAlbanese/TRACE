@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -37,6 +37,7 @@ from app.services.metadata_suggestion import (
 from app.services.opensearch_service import OpenSearchUnavailable, index_document
 from app.services.tag_service import attach_tags_to_document
 from app.services.text_extraction import TextExtractionError, extract_text
+from app.utils.datetime import utc_now_naive
 
 ALLOWED_EXTENSIONS = {"pdf", "txt", "md", "html", "htm"}
 ALLOWED_MIME_TYPES = {
@@ -155,7 +156,7 @@ async def ingest_document(
         )
 
     source, created_source = await resolve_source(session, metadata)
-    collection_date = datetime.now(UTC)
+    collection_date = utc_now_naive()
     document = Document(
         source_id=source.id,
         title=metadata.title or Path(safe_filename).stem or original_filename,
@@ -568,7 +569,7 @@ async def log_step(
     error_details: str | None = None,
 ) -> None:
     """Create a processing log entry for a document ingestion step."""
-    now = datetime.now(UTC)
+    now = utc_now_naive()
     session.add(
         ProcessingLog(
             document_id=document_id,

@@ -22,6 +22,10 @@ class OpenSearchUnavailable(Exception):
     """Raised when OpenSearch is disabled, missing, or unreachable."""
 
 
+class OpenSearchIndexMissing(OpenSearchUnavailable):
+    """Raised when the OpenSearch document index has not been created yet."""
+
+
 DOCUMENT_INDEX_BODY: dict[str, Any] = {
     "settings": {
         "index": {
@@ -170,8 +174,13 @@ async def search_documents(
 ) -> dict[str, Any]:
     """Search documents in OpenSearch and return compatible response data."""
     client = get_opensearch_client(settings)
+    index_name = settings.opensearch_index_documents
+    if not client.indices.exists(index=index_name):
+        raise OpenSearchIndexMissing(
+            f"OpenSearch index '{index_name}' has not been created yet"
+        )
     body = _build_search_query(query, filters, limit, offset)
-    response = client.search(index=settings.opensearch_index_documents, body=body)
+    response = client.search(index=index_name, body=body)
     hits = response.get("hits", {})
     total = hits.get("total", {})
     return {
